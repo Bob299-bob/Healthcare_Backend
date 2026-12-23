@@ -1,0 +1,9 @@
+using (var scope = app.Services.CreateScope())
+{
+    var passwordService = scope.ServiceProvider
+        .GetRequiredService<Healthcare.Application.Interfaces.IPasswordService>();
+
+    var hash = passwordService.HashPassword("Clinic@12345");
+
+    Console.WriteLine("Generated Hash: " + hash);
+}
