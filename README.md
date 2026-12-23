@@ -30,13 +30,7 @@ The application provides separate role-based dashboards for Administrators, Heal
 - JWT Authentication
 - Swagger / OpenAPI
 
-### Frontend
-- Angular 20
-- TypeScript
-- HTML5
-- CSS3
-- Angular Reactive Forms
-- Angular HttpClient
+
 
 ### AI / RAG Service
 - Python
