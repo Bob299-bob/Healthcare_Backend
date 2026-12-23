@@ -18,16 +18,36 @@ public class DashboardRepository : IDashboardRepository
 
     public async Task<DashboardSummaryDto> GetDashboardSummaryAsync()
     {
-        // Get today's start and end in UTC (India timezone)
-        var indiaOffset = TimeSpan.FromHours(5.5);
+        // India Standard Time (UTC +05:30)
+        var indiaTimeZone = TimeZoneInfo.FindSystemTimeZoneById(
+            OperatingSystem.IsWindows()
+                ? "India Standard Time"
+                : "Asia/Kolkata"
+        );
 
-        var todayStart = new DateTimeOffset(
-            DateTime.Today,
-            indiaOffset).UtcDateTime;
+        var utcNow = DateTimeOffset.UtcNow;
 
-        var tomorrowStart = new DateTimeOffset(
-            DateTime.Today.AddDays(1),
-            indiaOffset).UtcDateTime;
+        // Get current date in India
+        var indiaNow = TimeZoneInfo.ConvertTime(
+            utcNow,
+            indiaTimeZone
+        );
+
+        // Start of today in India
+        var todayStartIndia = new DateTimeOffset(
+            indiaNow.Year,
+            indiaNow.Month,
+            indiaNow.Day,
+            0, 0, 0,
+            indiaTimeZone.GetUtcOffset(utcNow)
+        );
+
+        // Start of tomorrow in India
+        var tomorrowStartIndia = todayStartIndia.AddDays(1);
+
+        // Convert India time to UTC for database comparison
+        var todayStart = todayStartIndia.UtcDateTime;
+        var tomorrowStart = tomorrowStartIndia.UtcDateTime;
 
         var summary = new DashboardSummaryDto
         {
