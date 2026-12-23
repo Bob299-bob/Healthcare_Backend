@@ -17,6 +17,22 @@ var builder = WebApplication.CreateBuilder(args);
 // Controllers
 builder.Services.AddControllers();
 
+// CORS Configuration
+builder.Services.AddCors(options =>
+{
+    options.AddPolicy("AllowAngularFrontend", policy =>
+    {
+        policy
+            .WithOrigins(
+                "http://localhost:4200",
+                "https://YOUR-FRONTEND.vercel.app"
+            )
+            .AllowAnyHeader()
+            .AllowAnyMethod()
+            .AllowCredentials();
+    });
+});
+
 // API Rate Limiting
 builder.Services.AddRateLimiter(options =>
 {
@@ -192,16 +208,20 @@ var app = builder.Build();
 app.UseMiddleware<GlobalExceptionMiddleware>();
 
 // Swagger
-
+if (app.Environment.IsDevelopment())
+{
     app.UseSwagger();
     app.UseSwaggerUI();
-
+}
 
 // HTTPS
 app.UseHttpsRedirection();
 
 // Routing
 app.UseRouting();
+
+// CORS
+app.UseCors("AllowAngularFrontend");
 
 // Rate Limiting
 app.UseRateLimiter();
