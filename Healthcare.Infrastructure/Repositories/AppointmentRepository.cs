@@ -52,7 +52,6 @@ public class AppointmentRepository : IAppointmentRepository
             .ToListAsync();
     }
 
-    // PAGINATION
     public async Task<(IEnumerable<Appointment> Items, int TotalCount)>
         GetPagedAsync(int pageNumber, int pageSize)
     {
@@ -79,6 +78,10 @@ public class AppointmentRepository : IAppointmentRepository
         DateTime endDateTime,
         int? excludeAppointmentId = null)
     {
+        // PostgreSQL timestamptz requires UTC DateTime values.
+        startDateTime = ToUtc(startDateTime);
+        endDateTime = ToUtc(endDateTime);
+
         var query = _context.Appointments.Where(a =>
             a.ProviderId == providerId &&
             a.Status == AppointmentStatus.Scheduled &&
@@ -92,6 +95,18 @@ public class AppointmentRepository : IAppointmentRepository
         }
 
         return await query.AnyAsync();
+    }
+
+    private static DateTime ToUtc(DateTime value)
+    {
+        return value.Kind switch
+        {
+            DateTimeKind.Utc => value,
+            DateTimeKind.Local => value.ToUniversalTime(),
+            DateTimeKind.Unspecified =>
+                DateTime.SpecifyKind(value, DateTimeKind.Utc),
+            _ => value
+        };
     }
 
     public async Task AddAsync(Appointment appointment)
