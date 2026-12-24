@@ -81,7 +81,7 @@ public class PatientsController : ControllerBase
     // ClinicalStaff can register patients.
     // Maximum 3 requests per minute.
     [HttpPost("register")]
-    [Authorize(Roles = "ClinicalStaff")]
+    [Authorize(Roles = "Admin,ClinicalStaff")]
     [EnableRateLimiting("RegistrationPolicy")]
     public async Task<IActionResult> RegisterPatient(
         [FromBody] CreatePatientAccountRequestDto request)
