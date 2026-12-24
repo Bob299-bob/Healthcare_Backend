@@ -33,7 +33,10 @@ public class AppointmentService : IAppointmentService
         _notificationService = notificationService;
     }
 
+    // =========================================================
     // BOOK APPOINTMENT
+    // =========================================================
+
     public async Task<AppointmentResponseDto> BookAppointmentAsync(
         int userId,
         string userRole,
@@ -63,6 +66,29 @@ public class AppointmentService : IAppointmentService
                             "Appointment type must be Regular or Emergency.");
                     }
 
+                    // Convert request timestamp to UTC.
+                    DateTime startUtc =
+                        EnsureUtc(request.AppointmentDateTime);
+
+                    DateTime endUtc =
+                        startUtc.AddMinutes(request.DurationMinutes);
+
+                    // Convert UTC to IST for provider schedule validation.
+                    DateTime startIst =
+                        ConvertUtcToIndiaTime(startUtc);
+
+                    DateTime endIst =
+                        startIst.AddMinutes(request.DurationMinutes);
+
+                    if (startUtc <= DateTime.UtcNow)
+                        throw new ArgumentException(
+                            "Appointment must be scheduled for a future date and time.");
+
+                    if (startIst.Date != endIst.Date)
+                        throw new ArgumentException(
+                            "Appointment cannot cross midnight.");
+
+                    // Find patient.
                     Patient? patient;
 
                     if (userRole == "Patient")
@@ -79,8 +105,9 @@ public class AppointmentService : IAppointmentService
                                 "PatientId is required for Clinical Staff booking.");
                         }
 
-                        patient = await _patientRepository.GetByIdAsync(
-                            request.PatientId.Value);
+                        patient =
+                            await _patientRepository.GetByIdAsync(
+                                request.PatientId.Value);
                     }
                     else
                     {
@@ -92,43 +119,38 @@ public class AppointmentService : IAppointmentService
                         throw new InvalidOperationException(
                             "Patient not found or inactive.");
 
-                    var provider = await _providerRepository.GetByIdAsync(
-                        request.ProviderId);
+                    // Find provider.
+                    var provider =
+                        await _providerRepository.GetByIdAsync(
+                            request.ProviderId);
 
                     if (provider == null || !provider.IsActive)
                         throw new InvalidOperationException(
                             "Provider not found or inactive.");
 
-                    DateTime start = request.AppointmentDateTime;
-                    DateTime end = start.AddMinutes(request.DurationMinutes);
+                    // Check provider availability in IST.
+                    byte dayOfWeek =
+                        GetDayOfWeekNumber(startIst);
 
-                    if (start <= DateTime.Now)
-                        throw new ArgumentException(
-                            "Appointment must be scheduled for a future date and time.");
-
-                    if (start.Date != end.Date)
-                        throw new ArgumentException(
-                            "Appointment cannot cross midnight.");
-
-                    var dayOfWeek = GetDayOfWeekNumber(start);
-
-                    var schedules = await _availabilityRepository
-                        .GetByProviderIdAsync(request.ProviderId);
+                    var schedules =
+                        await _availabilityRepository.GetByProviderIdAsync(
+                            request.ProviderId);
 
                     var matchingSchedule = schedules.FirstOrDefault(schedule =>
                         schedule.IsActive &&
                         schedule.DayOfWeek == dayOfWeek &&
-                        schedule.StartTime <= start.TimeOfDay &&
-                        schedule.EndTime >= end.TimeOfDay &&
+                        schedule.StartTime <= startIst.TimeOfDay &&
+                        schedule.EndTime >= endIst.TimeOfDay &&
                         schedule.SlotDurationMinutes == request.DurationMinutes);
 
                     if (matchingSchedule == null)
                         throw new InvalidOperationException(
                             "Provider is not available at the requested time.");
 
+                    // Check slot alignment.
                     var minutesFromStart =
-                        (start.TimeOfDay - matchingSchedule.StartTime)
-                        .TotalMinutes;
+                        (startIst.TimeOfDay -
+                         matchingSchedule.StartTime).TotalMinutes;
 
                     if (minutesFromStart %
                         matchingSchedule.SlotDurationMinutes != 0)
@@ -137,34 +159,41 @@ public class AppointmentService : IAppointmentService
                             "Appointment time does not match the provider's available slots.");
                     }
 
-                    var timeOffRecords = await _availabilityRepository
-                        .GetTimeOffByProviderIdAsync(request.ProviderId);
+                    // Check approved provider time off.
+                    var timeOffRecords =
+                        await _availabilityRepository
+                            .GetTimeOffByProviderIdAsync(request.ProviderId);
 
                     bool isOnLeave = timeOffRecords.Any(timeOff =>
                         timeOff.IsApproved &&
-                        timeOff.StartDateTime < end &&
-                        timeOff.EndDateTime > start);
+                        timeOff.StartDateTime < endUtc &&
+                        timeOff.EndDateTime > startUtc);
 
                     if (isOnLeave)
                         throw new InvalidOperationException(
                             "Provider is not available due to approved time off.");
 
-                    bool hasOverlap = await _appointmentRepository
-                        .HasOverlappingAppointmentAsync(
-                            request.ProviderId,
-                            start,
-                            end);
+                    // Check existing appointment overlap using UTC.
+                    bool hasOverlap =
+                        await _appointmentRepository
+                            .HasOverlappingAppointmentAsync(
+                                request.ProviderId,
+                                startUtc,
+                                endUtc);
 
                     if (hasOverlap)
                         throw new InvalidOperationException(
                             "This appointment slot is already booked.");
 
+                    // Create appointment.
                     var appointment = new Appointment
                     {
                         PatientId = patient.PatientId,
                         ProviderId = provider.ProviderId,
-                        AppointmentDateTime = start,
-                        AppointmentEndDateTime = end,
+
+                        AppointmentDateTime = startUtc,
+                        AppointmentEndDateTime = endUtc,
+
                         AppointmentType = appointmentType,
 
                         BookingSource = userRole == "Patient"
@@ -172,10 +201,12 @@ public class AppointmentService : IAppointmentService
                             : BookingSource.ClinicalStaff,
 
                         ReasonForVisit = request.ReasonForVisit.Trim(),
+
                         Status = AppointmentStatus.Scheduled,
+
                         CreatedBy = userId,
-                        CreatedAt = DateTime.Now,
-                        ModifiedAt = DateTime.Now
+                        CreatedAt = DateTime.UtcNow,
+                        ModifiedAt = DateTime.UtcNow
                     };
 
                     await _appointmentRepository.AddAsync(appointment);
@@ -192,13 +223,19 @@ public class AppointmentService : IAppointmentService
             throw new InvalidOperationException(
                 "Appointment could not be retrieved after booking.");
 
+        // Emergency notification.
         if (savedAppointment.AppointmentType == AppointmentType.Emergency)
+        {
             await NotifyClinicalStaffAsync(savedAppointment);
+        }
 
         return MapToResponse(savedAppointment);
     }
 
+    // =========================================================
     // RESCHEDULE APPOINTMENT
+    // =========================================================
+
     public async Task<AppointmentResponseDto> RescheduleAppointmentAsync(
         int appointmentId,
         int currentUserId,
@@ -214,7 +251,8 @@ public class AppointmentService : IAppointmentService
                             "Invalid appointment ID.");
 
                     var appointment =
-                        await _appointmentRepository.GetByIdAsync(appointmentId);
+                        await _appointmentRepository.GetByIdAsync(
+                            appointmentId);
 
                     if (appointment == null)
                         throw new KeyNotFoundException(
@@ -224,11 +262,14 @@ public class AppointmentService : IAppointmentService
                         throw new InvalidOperationException(
                             "Only scheduled appointments can be rescheduled.");
 
+                    // Authorization.
                     if (currentUserRole == "Patient")
                     {
                         if (appointment.Patient.UserId != currentUserId)
+                        {
                             throw new UnauthorizedAccessException(
                                 "You can only reschedule your own appointments.");
+                        }
                     }
                     else if (currentUserRole != "ClinicalStaff" &&
                              currentUserRole != "Admin")
@@ -237,7 +278,9 @@ public class AppointmentService : IAppointmentService
                             "You are not allowed to reschedule this appointment.");
                     }
 
-                    DateTime newStart = request.NewAppointmentDateTime;
+                    // Convert requested timestamp to UTC.
+                    DateTime newStartUtc =
+                        EnsureUtc(request.NewAppointmentDateTime);
 
                     double durationMinutes =
                         (appointment.AppointmentEndDateTime -
@@ -250,43 +293,55 @@ public class AppointmentService : IAppointmentService
                             "Existing appointment duration is invalid.");
                     }
 
-                    DateTime newEnd =
-                        newStart.AddMinutes(durationMinutes);
+                    DateTime newEndUtc =
+                        newStartUtc.AddMinutes(durationMinutes);
 
-                    if (newStart <= DateTime.Now)
+                    // Convert to IST for schedule validation.
+                    DateTime newStartIst =
+                        ConvertUtcToIndiaTime(newStartUtc);
+
+                    DateTime newEndIst =
+                        newStartIst.AddMinutes(durationMinutes);
+
+                    if (newStartUtc <= DateTime.UtcNow)
                         throw new ArgumentException(
                             "New appointment time must be in the future.");
 
-                    if (newStart.Date != newEnd.Date)
+                    if (newStartIst.Date != newEndIst.Date)
                         throw new ArgumentException(
                             "Appointment cannot cross midnight.");
 
-                    var provider = await _providerRepository.GetByIdAsync(
-                        appointment.ProviderId);
+                    var provider =
+                        await _providerRepository.GetByIdAsync(
+                            appointment.ProviderId);
 
                     if (provider == null || !provider.IsActive)
                         throw new InvalidOperationException(
                             "Provider not found or inactive.");
 
-                    var dayOfWeek = GetDayOfWeekNumber(newStart);
+                    // Check provider availability in IST.
+                    byte dayOfWeek =
+                        GetDayOfWeekNumber(newStartIst);
 
-                    var schedules = await _availabilityRepository
-                        .GetByProviderIdAsync(appointment.ProviderId);
+                    var schedules =
+                        await _availabilityRepository.GetByProviderIdAsync(
+                            appointment.ProviderId);
 
                     var matchingSchedule = schedules.FirstOrDefault(schedule =>
                         schedule.IsActive &&
                         schedule.DayOfWeek == dayOfWeek &&
-                        schedule.StartTime <= newStart.TimeOfDay &&
-                        schedule.EndTime >= newEnd.TimeOfDay &&
+                        schedule.StartTime <= newStartIst.TimeOfDay &&
+                        schedule.EndTime >= newEndIst.TimeOfDay &&
                         schedule.SlotDurationMinutes == (int)durationMinutes);
 
                     if (matchingSchedule == null)
                         throw new InvalidOperationException(
                             "Provider is not available at the new requested time.");
 
+                    // Check slot alignment.
                     var minutesFromStart =
-                        (newStart.TimeOfDay - matchingSchedule.StartTime)
-                        .TotalMinutes;
+                        (newStartIst.TimeOfDay -
+                         matchingSchedule.StartTime).TotalMinutes;
 
                     if (minutesFromStart %
                         matchingSchedule.SlotDurationMinutes != 0)
@@ -295,32 +350,38 @@ public class AppointmentService : IAppointmentService
                             "New appointment time does not match the provider's available slots.");
                     }
 
-                    var timeOffRecords = await _availabilityRepository
-                        .GetTimeOffByProviderIdAsync(appointment.ProviderId);
+                    // Check provider time off.
+                    var timeOffRecords =
+                        await _availabilityRepository
+                            .GetTimeOffByProviderIdAsync(
+                                appointment.ProviderId);
 
                     bool isOnLeave = timeOffRecords.Any(timeOff =>
                         timeOff.IsApproved &&
-                        timeOff.StartDateTime < newEnd &&
-                        timeOff.EndDateTime > newStart);
+                        timeOff.StartDateTime < newEndUtc &&
+                        timeOff.EndDateTime > newStartUtc);
 
                     if (isOnLeave)
                         throw new InvalidOperationException(
                             "Provider is not available due to approved time off.");
 
-                    bool hasOverlap = await _appointmentRepository
-                        .HasOverlappingAppointmentAsync(
-                            appointment.ProviderId,
-                            newStart,
-                            newEnd,
-                            appointmentId);
+                    // Check appointment overlap.
+                    bool hasOverlap =
+                        await _appointmentRepository
+                            .HasOverlappingAppointmentAsync(
+                                appointment.ProviderId,
+                                newStartUtc,
+                                newEndUtc,
+                                appointmentId);
 
                     if (hasOverlap)
                         throw new InvalidOperationException(
                             "The new appointment slot is already booked.");
 
-                    appointment.AppointmentDateTime = newStart;
-                    appointment.AppointmentEndDateTime = newEnd;
-                    appointment.ModifiedAt = DateTime.Now;
+                    // Update appointment.
+                    appointment.AppointmentDateTime = newStartUtc;
+                    appointment.AppointmentEndDateTime = newEndUtc;
+                    appointment.ModifiedAt = DateTime.UtcNow;
 
                     await _appointmentRepository.UpdateAsync(appointment);
 
@@ -330,7 +391,8 @@ public class AppointmentService : IAppointmentService
                 });
 
         var updatedAppointment =
-            await _appointmentRepository.GetByIdAsync(updatedAppointmentId);
+            await _appointmentRepository.GetByIdAsync(
+                updatedAppointmentId);
 
         if (updatedAppointment == null)
             throw new InvalidOperationException(
@@ -340,13 +402,16 @@ public class AppointmentService : IAppointmentService
             updatedAppointment,
             "Appointment Rescheduled",
             $"Your appointment has been rescheduled to " +
-            $"{updatedAppointment.AppointmentDateTime:dd MMM yyyy hh:mm tt}.",
+            $"{ConvertUtcToIndiaTime(updatedAppointment.AppointmentDateTime):dd MMM yyyy hh:mm tt} IST.",
             NotificationType.AppointmentUpdate);
 
         return MapToResponse(updatedAppointment);
     }
 
+    // =========================================================
     // NOTIFY CLINICAL STAFF ABOUT EMERGENCY
+    // =========================================================
+
     private async Task NotifyClinicalStaffAsync(
         Appointment appointment)
     {
@@ -372,7 +437,7 @@ public class AppointmentService : IAppointmentService
                 $"An emergency appointment has been booked for " +
                 $"{patientName} with Dr. {providerName}. " +
                 $"Appointment time: " +
-                $"{appointment.AppointmentDateTime:dd MMM yyyy hh:mm tt}.";
+                $"{ConvertUtcToIndiaTime(appointment.AppointmentDateTime):dd MMM yyyy hh:mm tt} IST.";
 
             await _notificationService.CreateNotificationAsync(
                 staff.UserId,
@@ -383,7 +448,10 @@ public class AppointmentService : IAppointmentService
         }
     }
 
+    // =========================================================
     // NOTIFY PATIENT, PROVIDER AND CLINICAL STAFF
+    // =========================================================
+
     private async Task NotifyAppointmentUsersAsync(
         Appointment appointment,
         string title,
@@ -423,7 +491,10 @@ public class AppointmentService : IAppointmentService
         }
     }
 
+    // =========================================================
     // GET MY APPOINTMENTS
+    // =========================================================
+
     public async Task<IEnumerable<AppointmentResponseDto>>
         GetMyAppointmentsAsync(int userId)
     {
@@ -441,7 +512,10 @@ public class AppointmentService : IAppointmentService
         return appointments.Select(MapToResponse);
     }
 
+    // =========================================================
     // GET PROVIDER APPOINTMENTS
+    // =========================================================
+
     public async Task<IEnumerable<AppointmentResponseDto>>
         GetProviderAppointmentsAsync(int userId)
     {
@@ -459,7 +533,10 @@ public class AppointmentService : IAppointmentService
         return appointments.Select(MapToResponse);
     }
 
+    // =========================================================
     // GET APPOINTMENT BY ID
+    // =========================================================
+
     public async Task<AppointmentResponseDto?> GetByIdAsync(
         int appointmentId)
     {
@@ -471,7 +548,10 @@ public class AppointmentService : IAppointmentService
             : MapToResponse(appointment);
     }
 
+    // =========================================================
     // PAGED APPOINTMENTS
+    // =========================================================
+
     public async Task<PagedResponseDto<AppointmentResponseDto>> GetPagedAsync(
         int pageNumber,
         int pageSize)
@@ -500,7 +580,10 @@ public class AppointmentService : IAppointmentService
         };
     }
 
+    // =========================================================
     // CANCEL APPOINTMENT
+    // =========================================================
+
     public async Task CancelAppointmentAsync(
         int appointmentId,
         int userId,
@@ -518,7 +601,8 @@ public class AppointmentService : IAppointmentService
             async () =>
             {
                 var appointment =
-                    await _appointmentRepository.GetByIdAsync(appointmentId);
+                    await _appointmentRepository.GetByIdAsync(
+                        appointmentId);
 
                 if (appointment == null)
                     throw new InvalidOperationException(
@@ -548,7 +632,7 @@ public class AppointmentService : IAppointmentService
                 appointment.CancellationReason =
                     request.CancellationReason.Trim();
 
-                appointment.ModifiedAt = DateTime.Now;
+                appointment.ModifiedAt = DateTime.UtcNow;
 
                 await _appointmentRepository.UpdateAsync(appointment);
 
@@ -568,13 +652,16 @@ public class AppointmentService : IAppointmentService
             cancelledAppointment,
             "Appointment Cancelled",
             $"Appointment scheduled for " +
-            $"{cancelledAppointment.AppointmentDateTime:dd MMM yyyy hh:mm tt} " +
+            $"{ConvertUtcToIndiaTime(cancelledAppointment.AppointmentDateTime):dd MMM yyyy hh:mm tt} IST " +
             $"has been cancelled. Reason: " +
             $"{cancelledAppointment.CancellationReason}",
             NotificationType.AppointmentCancellation);
     }
 
+    // =========================================================
     // SAVE CHANGES WITH AUDIT USER CONTEXT
+    // =========================================================
+
     private async Task SaveWithAuditUserAsync(int userId)
     {
         await _appointmentRepository.SetAuditUserAsync(userId);
@@ -589,7 +676,52 @@ public class AppointmentService : IAppointmentService
         }
     }
 
-    // CONVERT DAY OF WEEK
+    // =========================================================
+    // TIME ZONE HELPERS
+    // =========================================================
+
+    private static readonly TimeZoneInfo IndiaTimeZone =
+        GetIndiaTimeZone();
+
+    private static TimeZoneInfo GetIndiaTimeZone()
+    {
+        try
+        {
+            return TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata");
+        }
+        catch (TimeZoneNotFoundException)
+        {
+            return TimeZoneInfo.FindSystemTimeZoneById(
+                "India Standard Time");
+        }
+    }
+
+    // Incoming API timestamps must contain UTC timezone information.
+    private static DateTime EnsureUtc(DateTime dateTime)
+    {
+        return dateTime.Kind switch
+        {
+            DateTimeKind.Utc => dateTime,
+
+            DateTimeKind.Local => dateTime.ToUniversalTime(),
+
+            DateTimeKind.Unspecified => throw new ArgumentException(
+                "Please send appointment date-time in UTC format with Z at the end."),
+
+            _ => throw new ArgumentException(
+                "Invalid appointment date-time.")
+        };
+    }
+
+    // Convert UTC to India Standard Time.
+    private static DateTime ConvertUtcToIndiaTime(DateTime utcDateTime)
+    {
+        return TimeZoneInfo.ConvertTimeFromUtc(
+            EnsureUtc(utcDateTime),
+            IndiaTimeZone);
+    }
+
+    // Monday = 1, Tuesday = 2, ... Saturday = 6, Sunday = 7.
     private static byte GetDayOfWeekNumber(DateTime date)
     {
         return date.DayOfWeek == DayOfWeek.Sunday
@@ -597,7 +729,10 @@ public class AppointmentService : IAppointmentService
             : (byte)date.DayOfWeek;
     }
 
+    // =========================================================
     // MAP ENTITY TO RESPONSE DTO
+    // =========================================================
+
     private static AppointmentResponseDto MapToResponse(
         Appointment appointment)
     {
@@ -622,7 +757,8 @@ public class AppointmentService : IAppointmentService
             AppointmentType = appointment.AppointmentType.ToString(),
             Status = appointment.Status.ToString(),
 
-            ReasonForVisit = appointment.ReasonForVisit ?? string.Empty,
+            ReasonForVisit =
+                appointment.ReasonForVisit ?? string.Empty,
 
             CreatedAt = appointment.CreatedAt
         };
