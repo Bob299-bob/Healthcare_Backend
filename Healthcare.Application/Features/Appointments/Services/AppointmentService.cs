@@ -521,10 +521,10 @@ public class AppointmentService : IAppointmentService
                     bool isOnLeave = approvedTimeOff.Any(timeOff =>
                     {
                         DateTime leaveStart =
-                            EnsureUtc(timeOff.StartDateTime);
+                            EnsureDatabaseUtc(timeOff.StartDateTime);
 
                         DateTime leaveEnd =
-                            EnsureUtc(timeOff.EndDateTime);
+                            EnsureDatabaseUtc(timeOff.EndDateTime);
 
                         return leaveStart < endUtc &&
                                leaveEnd > startUtc;
@@ -534,10 +534,10 @@ public class AppointmentService : IAppointmentService
                     bool isBooked = bookedAppointments.Any(appointment =>
                     {
                         DateTime appointmentStart =
-                            EnsureUtc(appointment.AppointmentDateTime);
+                            EnsureDatabaseUtc(appointment.AppointmentDateTime);
 
                         DateTime appointmentEnd =
-                            EnsureUtc(appointment.AppointmentEndDateTime);
+                            EnsureDatabaseUtc(appointment.AppointmentEndDateTime);
 
                         return appointmentStart < endUtc &&
                                appointmentEnd > startUtc;
@@ -871,6 +871,24 @@ public class AppointmentService : IAppointmentService
 
             _ => throw new ArgumentException(
                 "Invalid appointment date-time.")
+        };
+    }
+
+    // Database timestamps are expected to represent UTC.
+    // Unspecified values are marked as UTC without changing their clock time.
+    private static DateTime EnsureDatabaseUtc(DateTime dateTime)
+    {
+        return dateTime.Kind switch
+        {
+            DateTimeKind.Utc => dateTime,
+
+            DateTimeKind.Local => dateTime.ToUniversalTime(),
+
+            DateTimeKind.Unspecified =>
+                DateTime.SpecifyKind(dateTime, DateTimeKind.Utc),
+
+            _ => throw new ArgumentException(
+                "Invalid database date-time value.")
         };
     }
 
