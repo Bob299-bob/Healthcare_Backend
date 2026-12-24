@@ -110,20 +110,22 @@ public class AppointmentRepository : IAppointmentRepository
         return await _context.SaveChangesAsync();
     }
 
-    // SQL SERVER AUDIT USER CONTEXT
+    // POSTGRESQL AUDIT USER CONTEXT
     public async Task SetAuditUserAsync(int userId)
     {
         if (userId <= 0)
+        {
             throw new ArgumentException("Invalid audit user ID.");
+        }
 
         await _context.Database.ExecuteSqlInterpolatedAsync(
-            $"EXEC sys.sp_set_session_context @key=N'UserId', @value={userId}, @read_only=0;");
+            $"SELECT set_config('app.current_user_id', {userId.ToString()}, true)");
     }
 
     public async Task ClearAuditUserAsync()
     {
         await _context.Database.ExecuteSqlRawAsync(
-            "EXEC sys.sp_set_session_context @key=N'UserId', @value=NULL, @read_only=0;");
+            "SELECT set_config('app.current_user_id', '', true)");
     }
 
     // SERIALIZABLE TRANSACTION
