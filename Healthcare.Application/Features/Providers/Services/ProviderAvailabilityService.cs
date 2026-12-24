@@ -243,6 +243,7 @@ public class ProviderAvailabilityService : IProviderAvailabilityService
     }
 
     // ADMIN APPROVES OR REJECTS TIME-OFF
+    // ADMIN APPROVES OR REJECTS TIME-OFF
     public async Task ReviewTimeOffAsync(
         int timeOffId,
         bool isApproved)
@@ -260,12 +261,23 @@ public class ProviderAvailabilityService : IProviderAvailabilityService
 
                 if (isApproved)
                 {
+                    // Ensure DateTime values are UTC before PostgreSQL query.
+                    DateTime startDateTime =
+                        DateTime.SpecifyKind(
+                            timeOff.StartDateTime,
+                            DateTimeKind.Utc);
+
+                    DateTime endDateTime =
+                        DateTime.SpecifyKind(
+                            timeOff.EndDateTime,
+                            DateTimeKind.Utc);
+
                     bool hasAppointmentConflict =
                         await _appointmentRepository
                             .HasOverlappingAppointmentAsync(
                                 timeOff.ProviderId,
-                                timeOff.StartDateTime,
-                                timeOff.EndDateTime);
+                                startDateTime,
+                                endDateTime);
 
                     if (hasAppointmentConflict)
                     {
@@ -278,6 +290,7 @@ public class ProviderAvailabilityService : IProviderAvailabilityService
                 timeOff.IsApproved = isApproved;
 
                 await _availabilityRepository.UpdateTimeOffAsync(timeOff);
+
                 await _availabilityRepository.SaveChangesAsync();
 
                 return true;
