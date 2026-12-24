@@ -127,6 +127,32 @@ public class AppointmentsController : ControllerBase
         return Ok(result);
     }
 
+    [HttpGet("available-slots")]
+    [Authorize(Roles = "Patient,ClinicalStaff,Admin")]
+    public async Task<IActionResult> GetAvailableSlots(
+    [FromQuery] int providerId,
+    [FromQuery] DateOnly date,
+    [FromQuery] int? excludeAppointmentId = null)
+    {
+        try
+        {
+            var slots = await _appointmentService.GetAvailableSlotsAsync(
+                providerId,
+                date,
+                excludeAppointmentId);
+
+            return Ok(slots);
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return NotFound(new { message = ex.Message });
+        }
+    }
+
     // CANCEL APPOINTMENT
     [HttpPut("{appointmentId:int}/cancel")]
     [Authorize(Roles = "Patient,ClinicalStaff,Admin")]
