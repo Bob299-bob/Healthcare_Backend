@@ -35,7 +35,9 @@ public class HealthcareDbContext : DbContext
 
     // Appointment Management
     public DbSet<Appointment> Appointments => Set<Appointment>();
-    public DbSet<AppointmentAudit> AppointmentAudit => Set<AppointmentAudit>();
+
+    public DbSet<AppointmentAudit> AppointmentAudit
+        => Set<AppointmentAudit>();
 
     // Encounter Management
     public DbSet<Encounter> Encounters => Set<Encounter>();
@@ -54,8 +56,16 @@ public class HealthcareDbContext : DbContext
     // Normalize DateTime values before saving to PostgreSQL
     private void NormalizeDateTimes()
     {
+        var indiaOffset = TimeSpan.FromHours(5.5);
+
         foreach (var entry in ChangeTracker.Entries())
         {
+            if (entry.State == EntityState.Unchanged ||
+                entry.State == EntityState.Detached)
+            {
+                continue;
+            }
+
             foreach (var property in entry.Properties)
             {
                 if (property.CurrentValue is not DateTime dateTime)
@@ -64,19 +74,35 @@ public class HealthcareDbContext : DbContext
                 if (dateTime.Kind == DateTimeKind.Utc)
                     continue;
 
+                // Protect default and boundary values from UTC underflow.
+                if (dateTime == DateTime.MinValue ||
+                    dateTime == DateTime.MaxValue)
+                {
+                    property.CurrentValue =
+                        DateTime.SpecifyKind(dateTime, DateTimeKind.Utc);
+
+                    continue;
+                }
+
                 if (dateTime.Kind == DateTimeKind.Local)
                 {
                     property.CurrentValue = dateTime.ToUniversalTime();
+                    continue;
                 }
-                else
+
+                // Treat Unspecified DateTime as Indian Standard Time.
+                // Avoid subtracting the offset beyond DateTime.MinValue.
+                if (dateTime.Ticks <=
+                    DateTime.MinValue.Ticks + indiaOffset.Ticks)
                 {
-                    // Unspecified DateTime is treated as India Standard Time.
                     property.CurrentValue =
-                        new DateTimeOffset(
-                            dateTime,
-                            TimeSpan.FromHours(5.5))
-                        .UtcDateTime;
+                        DateTime.SpecifyKind(dateTime, DateTimeKind.Utc);
+
+                    continue;
                 }
+
+                property.CurrentValue =
+                    new DateTimeOffset(dateTime, indiaOffset).UtcDateTime;
             }
         }
     }
@@ -90,6 +116,7 @@ public class HealthcareDbContext : DbContext
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
         NormalizeDateTimes();
+
         return base.SaveChanges(acceptAllChangesOnSuccess);
     }
 
@@ -97,6 +124,7 @@ public class HealthcareDbContext : DbContext
         CancellationToken cancellationToken = default)
     {
         NormalizeDateTimes();
+
         return base.SaveChangesAsync(cancellationToken);
     }
 
@@ -105,6 +133,7 @@ public class HealthcareDbContext : DbContext
         CancellationToken cancellationToken = default)
     {
         NormalizeDateTimes();
+
         return base.SaveChangesAsync(
             acceptAllChangesOnSuccess,
             cancellationToken);
