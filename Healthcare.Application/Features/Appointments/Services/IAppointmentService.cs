@@ -34,4 +34,9 @@ public interface IAppointmentService
         int userId,
         string userRole,
         CancelAppointmentRequestDto request);
+
+    Task<IEnumerable<AvailableAppointmentSlotDto>> GetAvailableSlotsAsync(
+    int providerId,
+    DateOnly date,
+    int? excludeAppointmentId = null);
 }
