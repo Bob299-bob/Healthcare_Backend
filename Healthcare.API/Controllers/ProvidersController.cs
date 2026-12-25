@@ -32,7 +32,7 @@ public class ProvidersController : ControllerBase
 
     // GET: api/Providers/5
     [HttpGet("{providerId:int}")]
-    [Authorize(Roles = "Admin,ClinicalStaff")]
+    [Authorize(Roles = "Admin,ClinicalStaff,Patient")]
     public async Task<IActionResult> GetById(int providerId)
     {
         var provider = await _providerService.GetByIdAsync(providerId);
