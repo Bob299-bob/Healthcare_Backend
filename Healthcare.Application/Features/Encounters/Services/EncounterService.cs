@@ -3,6 +3,7 @@ using Healthcare.Application.DTOs.Common;
 using Healthcare.Application.Features.Encounters.DTOs;
 using Healthcare.Application.Interfaces.Repositories;
 using Healthcare.Domain.Entities;
+using Healthcare.Domain.Enums;
 
 namespace Healthcare.Application.Features.Encounters.Services;
 
@@ -74,9 +75,12 @@ public class EncounterService : IEncounterService
             throw new UnauthorizedAccessException(
                 "You are not authorized to create an encounter for this appointment.");
 
-        if (appointment.Status.ToString() == "Cancelled")
+        // Encounter can only be created after appointment completion.
+        if (appointment.Status != AppointmentStatus.Completed)
+        {
             throw new InvalidOperationException(
-                "Cannot create an encounter for a cancelled appointment.");
+                "Encounter can only be created for completed appointments.");
+        }
 
         var existingEncounter = await _encounterRepository
             .GetByAppointmentIdAsync(request.AppointmentId);
