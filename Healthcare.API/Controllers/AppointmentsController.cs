@@ -127,12 +127,13 @@ public class AppointmentsController : ControllerBase
         return Ok(result);
     }
 
+    // GET AVAILABLE SLOTS
     [HttpGet("available-slots")]
     [Authorize(Roles = "Patient,ClinicalStaff,Admin")]
     public async Task<IActionResult> GetAvailableSlots(
-    [FromQuery] int providerId,
-    [FromQuery] DateOnly date,
-    [FromQuery] int? excludeAppointmentId = null)
+        [FromQuery] int providerId,
+        [FromQuery] DateOnly date,
+        [FromQuery] int? excludeAppointmentId = null)
     {
         try
         {
@@ -234,11 +235,59 @@ public class AppointmentsController : ControllerBase
         }
         catch (InvalidOperationException ex)
         {
+            return Conflict(new
+            {
+                success = false,
+                message = ex.Message
+            });
+        }
+    }
+
+    // COMPLETE APPOINTMENT - PROVIDER ONLY
+    [HttpPut("{appointmentId:int}/complete")]
+    [Authorize(Roles = "Provider")]
+    public async Task<IActionResult> CompleteAppointment(
+        int appointmentId)
+    {
+        try
+        {
+            await _appointmentService.CompleteAppointmentAsync(
+                appointmentId,
+                GetCurrentUserId());
+
+            return Ok(new
+            {
+                success = true,
+                message = "Appointment completed successfully."
+            });
+        }
+        catch (KeyNotFoundException ex)
+        {
+            return NotFound(new
+            {
+                success = false,
+                message = ex.Message
+            });
+        }
+        catch (ArgumentException ex)
+        {
             return BadRequest(new
             {
                 success = false,
                 message = ex.Message
             });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Conflict(new
+            {
+                success = false,
+                message = ex.Message
+            });
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return Forbid();
         }
     }
 
