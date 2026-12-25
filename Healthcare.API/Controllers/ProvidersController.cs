@@ -22,7 +22,7 @@ public class ProvidersController : ControllerBase
 
     // GET: api/Providers
     [HttpGet]
-    [Authorize(Roles = "Admin,ClinicalStaff")]
+    [Authorize(Roles = "Admin,ClinicalStaff,Patient")]
     public async Task<IActionResult> GetAll()
     {
         var providers = await _providerService.GetAllAsync();
