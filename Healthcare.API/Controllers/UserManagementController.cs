@@ -1,5 +1,6 @@
 
 using System.Security.Claims;
+using Healthcare.Application.Features.UserManagement.DTOs;
 using Healthcare.Application.Features.UserManagement.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -19,16 +20,13 @@ public class UserManagementController : ControllerBase
         _userManagementService = userManagementService;
     }
 
-    // GET: api/UserManagement
     [HttpGet]
     public async Task<IActionResult> GetAllUsers()
     {
         var users = await _userManagementService.GetAllUsersAsync();
-
         return Ok(users);
     }
 
-    // GET: api/UserManagement/paged?pageNumber=1&pageSize=10
     [HttpGet("paged")]
     public async Task<IActionResult> GetPaged(
         [FromQuery] int pageNumber = 1,
@@ -37,21 +35,16 @@ public class UserManagementController : ControllerBase
         try
         {
             var result = await _userManagementService.GetPagedAsync(
-                pageNumber,
-                pageSize);
+                pageNumber, pageSize);
 
             return Ok(result);
         }
         catch (ArgumentException ex)
         {
-            return BadRequest(new
-            {
-                message = ex.Message
-            });
+            return BadRequest(new { message = ex.Message });
         }
     }
 
-    // GET: api/UserManagement/1
     [HttpGet("{userId:int}")]
     public async Task<IActionResult> GetUserById(int userId)
     {
@@ -60,25 +53,47 @@ public class UserManagementController : ControllerBase
             var user = await _userManagementService.GetUserByIdAsync(userId);
 
             if (user == null)
-            {
-                return NotFound(new
-                {
-                    message = "User not found."
-                });
-            }
+                return NotFound(new { message = "User not found." });
 
             return Ok(user);
         }
         catch (ArgumentException ex)
         {
-            return BadRequest(new
-            {
-                message = ex.Message
-            });
+            return BadRequest(new { message = ex.Message });
         }
     }
 
-    // PUT: api/UserManagement/1/status?isActive=false
+    // UPDATE USER DETAILS
+    [HttpPut("{userId:int}")]
+    public async Task<IActionResult> UpdateUser(
+        int userId,
+        [FromBody] UpdateUserRequestDto request)
+    {
+        try
+        {
+            var result = await _userManagementService.UpdateUserAsync(
+                userId, request);
+
+            if (result == null)
+                return NotFound(new { message = "User not found." });
+
+            return Ok(new
+            {
+                message = "User details updated successfully.",
+                user = result
+            });
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+    }
+
+    // ACTIVATE / DEACTIVATE USER
     [HttpPut("{userId:int}/status")]
     public async Task<IActionResult> UpdateUserStatus(
         int userId,
@@ -90,25 +105,13 @@ public class UserManagementController : ControllerBase
                 ClaimTypes.NameIdentifier);
 
             if (!int.TryParse(adminIdValue, out int currentAdminId))
-            {
-                return Unauthorized(new
-                {
-                    message = "Invalid admin identity."
-                });
-            }
+                return Unauthorized(new { message = "Invalid admin identity." });
 
             var result = await _userManagementService.UpdateUserStatusAsync(
-                userId,
-                currentAdminId,
-                isActive);
+                userId, currentAdminId, isActive);
 
             if (result == null)
-            {
-                return NotFound(new
-                {
-                    message = "User not found."
-                });
-            }
+                return NotFound(new { message = "User not found." });
 
             return Ok(new
             {
@@ -120,17 +123,11 @@ public class UserManagementController : ControllerBase
         }
         catch (ArgumentException ex)
         {
-            return BadRequest(new
-            {
-                message = ex.Message
-            });
+            return BadRequest(new { message = ex.Message });
         }
         catch (InvalidOperationException ex)
         {
-            return BadRequest(new
-            {
-                message = ex.Message
-            });
+            return BadRequest(new { message = ex.Message });
         }
     }
 }
