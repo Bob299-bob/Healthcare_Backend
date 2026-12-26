@@ -1,4 +1,3 @@
-
 namespace Healthcare.Application.Features.Providers.DTOs;
 
 public class ProviderResponseDto
@@ -19,4 +18,5 @@ public class ProviderResponseDto
     public string? Phone { get; set; }
 
     public bool IsActive { get; set; }
+    public bool IsAccountActive { get; set; }
 }
