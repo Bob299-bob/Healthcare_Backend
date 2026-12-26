@@ -167,7 +167,8 @@ public class ProviderService : IProviderService
 
             LicenseNumber = provider.LicenseNumber,
             Phone = provider.Phone,
-            IsActive = provider.IsActive
+            IsActive = provider.IsActive,
+            IsAccountActive = provider.User?.IsActive ?? false
         };
     }
 }
