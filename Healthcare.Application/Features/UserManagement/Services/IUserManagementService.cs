@@ -18,4 +18,8 @@ public interface IUserManagementService
         int userId,
         int currentAdminId,
         bool isActive);
+
+    Task<UserManagementResponseDto?> UpdateUserAsync(
+int userId,
+UpdateUserRequestDto request);
 }
