@@ -25,7 +25,7 @@ builder.Services.AddCors(options =>
         policy
             .WithOrigins(
                 "http://localhost:4200",
-                "https://YOUR-FRONTEND.vercel.app"
+                "https://health-manager-frontend-bice.vercel.app"
             )
             .AllowAnyHeader()
             .AllowAnyMethod()
