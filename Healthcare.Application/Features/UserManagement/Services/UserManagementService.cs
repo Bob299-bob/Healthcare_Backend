@@ -1,20 +1,23 @@
 
 using Healthcare.Application.DTOs.Common;
 using Healthcare.Application.Features.UserManagement.DTOs;
-using Healthcare.Application.Features.UserManagement.Services;
 using Healthcare.Application.Interfaces.Repositories;
 using Healthcare.Domain.Entities;
+using System.Net.Mail;
 
 namespace Healthcare.Application.Features.UserManagement.Services;
 
 public class UserManagementService : IUserManagementService
 {
     private readonly IUserManagementRepository _userRepository;
+    private readonly IUserRepository _identityUserRepository;
 
     public UserManagementService(
-        IUserManagementRepository userRepository)
+        IUserManagementRepository userRepository,
+        IUserRepository identityUserRepository)
     {
         _userRepository = userRepository;
+        _identityUserRepository = identityUserRepository;
     }
 
     // GET ALL USERS
@@ -26,18 +29,14 @@ public class UserManagementService : IUserManagementService
     }
 
     // GET USER BY ID
-    public async Task<UserManagementResponseDto?> GetUserByIdAsync(
-        int userId)
+    public async Task<UserManagementResponseDto?> GetUserByIdAsync(int userId)
     {
         if (userId <= 0)
             throw new ArgumentException("Invalid user ID.");
 
         var user = await _userRepository.GetUserByIdAsync(userId);
 
-        if (user == null)
-            return null;
-
-        return MapToResponse(user);
+        return user == null ? null : MapToResponse(user);
     }
 
     // GET PAGINATED USERS
@@ -46,16 +45,12 @@ public class UserManagementService : IUserManagementService
         int pageSize)
     {
         if (pageNumber < 1)
-            throw new ArgumentException(
-                "Page number must be at least 1.");
+            throw new ArgumentException("Page number must be at least 1.");
 
         if (pageSize < 1 || pageSize > 100)
-            throw new ArgumentException(
-                "Page size must be between 1 and 100.");
+            throw new ArgumentException("Page size must be between 1 and 100.");
 
-        var result = await _userRepository.GetPagedAsync(
-            pageNumber,
-            pageSize);
+        var result = await _userRepository.GetPagedAsync(pageNumber, pageSize);
 
         var totalPages = (int)Math.Ceiling(
             result.TotalCount / (double)pageSize);
@@ -87,14 +82,12 @@ public class UserManagementService : IUserManagementService
         if (user == null)
             return null;
 
-        // Admin cannot deactivate their own account
         if (userId == currentAdminId && !isActive)
         {
             throw new InvalidOperationException(
                 "You cannot deactivate your own account.");
         }
 
-        // Prevent deactivation of the last active Admin
         if (user.Role.RoleName == "Admin" && !isActive && user.IsActive)
         {
             var allUsers = await _userRepository.GetAllUsersAsync();
@@ -118,6 +111,81 @@ public class UserManagementService : IUserManagementService
         return MapToResponse(user);
     }
 
+    // UPDATE USER DETAILS
+    public async Task<UserManagementResponseDto?> UpdateUserAsync(
+        int userId,
+        UpdateUserRequestDto request)
+    {
+        if (userId <= 0)
+            throw new ArgumentException("Invalid user ID.");
+
+        if (request == null)
+            throw new ArgumentException("Update request is required.");
+
+        if (string.IsNullOrWhiteSpace(request.FullName))
+            throw new ArgumentException("Full name is required.");
+
+        if (string.IsNullOrWhiteSpace(request.Email))
+            throw new ArgumentException("Email is required.");
+
+        var fullName = request.FullName.Trim();
+        var email = request.Email.Trim().ToLowerInvariant();
+
+        if (fullName.Length > 150)
+            throw new ArgumentException("Full name cannot exceed 150 characters.");
+
+        if (email.Length > 254)
+            throw new ArgumentException("Email cannot exceed 254 characters.");
+
+        try
+        {
+            var mailAddress = new MailAddress(email);
+
+            if (!string.Equals(
+                mailAddress.Address,
+                email,
+                StringComparison.OrdinalIgnoreCase))
+            {
+                throw new ArgumentException("Please enter a valid email address.");
+            }
+        }
+        catch (FormatException)
+        {
+            throw new ArgumentException("Please enter a valid email address.");
+        }
+
+        var user = await _userRepository.GetUserByIdAsync(userId);
+
+        if (user == null)
+            return null;
+
+        // Check duplicate email only when email is changed.
+        if (!string.Equals(
+            user.Email,
+            email,
+            StringComparison.OrdinalIgnoreCase))
+        {
+            if (await _identityUserRepository.EmailExistsAsync(email))
+            {
+                throw new InvalidOperationException(
+                    "Email address is already registered.");
+            }
+        }
+
+        user.FullName = fullName;
+        user.Email = email;
+        user.Phone = string.IsNullOrWhiteSpace(request.Phone)
+            ? null
+            : request.Phone.Trim();
+
+        user.ModifiedAt = DateTime.UtcNow;
+
+        await _userRepository.UpdateUserAsync(user);
+        await _userRepository.SaveChangesAsync();
+
+        return MapToResponse(user);
+    }
+
     // MAP USER ENTITY TO RESPONSE DTO
     private static UserManagementResponseDto MapToResponse(User user)
     {
@@ -126,7 +194,7 @@ public class UserManagementService : IUserManagementService
             UserId = user.UserId,
             FullName = user.FullName,
             Email = user.Email,
-            Phone = user.Phone,
+            Phone = user.Phone ?? string.Empty,
             RoleName = user.Role.RoleName,
             IsActive = user.IsActive,
             CreatedAt = user.CreatedAt
